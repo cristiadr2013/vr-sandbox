@@ -115,7 +115,7 @@ func _build_world() -> void:
 
 	# Instructions sign.
 	var sign := Label3D.new()
-	sign.text = "VR SANDBOX\n\nGrip / Trigger: grab & throw\nGun: hold grip, trigger shoots\nA / X: spawn a toy\nB / Y: reset\nLeft stick: move\nRight stick: turn"
+	sign.text = "VR SANDBOX\n\nGrip / Trigger: grab & throw\nGun: hold grip, trigger shoots\nGrenade: let go to arm (2.5 s)\nA / X: spawn a toy\nB / Y: reset\nLeft stick: move\nRight stick: turn"
 	sign.font_size = 56
 	sign.outline_size = 12
 	sign.pixel_size = 0.0014
@@ -228,7 +228,9 @@ func random_color() -> Color:
 
 
 func spawn_random(pos: Vector3) -> void:
-	match randi() % 3:
+	match randi() % 4:
+		3:
+			spawn_grenade(pos)
 		0:
 			var s := randf_range(0.06, 0.14)
 			spawn_toy("box", Vector3(s, s, s), pos, random_color())
@@ -274,6 +276,10 @@ func spawn_layout() -> void:
 	# Guns on the front of the table.
 	spawn_gun(Vector3(-0.3, 0.8, -0.52), Color("ff7b00"))
 	spawn_gun(Vector3(0.3, 0.8, -0.52), Color("3a86ff"))
+
+	# Grenades on the left of the table.
+	for i in 3:
+		spawn_grenade(Vector3(-0.6 + i * 0.09, 0.8, -0.62))
 
 	# Ben targets: two big ones in front of the wall, a little one on the table.
 	spawn_ben(Vector3(0.9, 0.02, -2.8), 1.2)
@@ -399,6 +405,76 @@ func fire_gun(gun: RigidBody3D, hand: VRHand) -> void:
 	hand.pulse(0.9, 0.06)
 
 
+func spawn_grenade(pos: Vector3) -> Grenade:
+	var g := Grenade.new()
+	g.setup(self)
+	toys.add_child(g)
+	g.global_position = pos
+	return g
+
+
+const BLAST_RADIUS := 4.5
+var explosions := 0
+
+
+func explode(pos: Vector3) -> void:
+	for b in toys.get_children():
+		if not (b is RigidBody3D) or b.is_queued_for_deletion():
+			continue
+		var offset: Vector3 = b.global_position - pos
+		var d := offset.length()
+		if d > BLAST_RADIUS:
+			continue
+		var falloff := 1.0 - d / BLAST_RADIUS
+		if b is Grenade and d < 2.0:
+			b.arm(randf_range(0.12, 0.3))  # chain reaction
+		var dir := (offset + Vector3.UP * 0.4).normalized()
+		b.sleeping = false
+		b.apply_central_impulse(dir * 14.0 * falloff * b.mass)
+		b.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * falloff * b.mass * 0.3)
+		if b.has_method("on_shot") and falloff > 0.15:
+			b.on_shot(b.global_position)
+
+	# Fireball, flash and boom.
+	var ball := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	ball.mesh = sm
+	var fire := _unshaded(Color(1, 0.6, 0.15, 0.9))
+	fire.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ball.material_override = fire
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ball)
+	ball.global_position = pos
+	ball.scale = Vector3.ONE * 0.1
+	var tw := ball.create_tween().set_parallel()
+	tw.tween_property(ball, "scale", Vector3.ONE * 1.3, 0.3).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(fire, "albedo_color", Color(0.3, 0.3, 0.3, 0.0), 0.45)
+	tw.chain().tween_callback(ball.queue_free)
+
+	var light := OmniLight3D.new()
+	light.light_color = Color(1, 0.65, 0.3)
+	light.light_energy = 8.0
+	light.omni_range = 7.0
+	add_child(light)
+	light.global_position = pos + Vector3.UP * 0.3
+	var lt := light.create_tween()
+	lt.tween_property(light, "light_energy", 0.0, 0.4)
+	lt.tween_callback(light.queue_free)
+
+	_play_sound(_get_sound("boom"), pos, 8.0, 12.0)
+	explosions += 1
+	for h in hands:
+		var d: float = h.global_position.distance_to(pos)
+		if d < 8.0:
+			h.pulse(clampf(1.0 - d / 8.0, 0.2, 1.0), 0.25)
+
+
+func play_beep(p: Vector3) -> void:
+	_play_sound(_get_sound("beep"), p, -8.0)
+
+
 func _unshaded(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -455,16 +531,25 @@ func _get_sound(kind: String) -> AudioStreamWAV:
 	if _sounds.has(kind):
 		return _sounds[kind]
 	var rate := 22050
-	var dur := 0.35 if kind == "shot" else 0.4
+	var dur: float = {"shot": 0.35, "boom": 1.6, "beep": 0.06}.get(kind, 0.4)
 	var n := int(rate * dur)
 	var data := PackedByteArray()
 	data.resize(n * 2)
 	var phase := 0.0
+	var lp := 0.0
 	for i in n:
 		var t := float(i) / rate
 		var s := 0.0
 		if kind == "shot":
 			s = (randf() * 2.0 - 1.0) * exp(-t * 25.0) * 0.9 + sin(t * TAU * 85.0) * exp(-t * 18.0) * 0.6
+		elif kind == "boom":
+			# Low-passed noise rumble plus a deep thump.
+			lp += ((randf() * 2.0 - 1.0) - lp) * 0.08
+			s = lp * 3.0 * exp(-t * 3.5) + sin(t * TAU * (55.0 - t * 20.0)) * exp(-t * 4.0) * 0.8
+			if t < 0.02:
+				s += (randf() * 2.0 - 1.0) * 0.8
+		elif kind == "beep":
+			s = sin(t * TAU * 1900.0) * 0.5
 		else:
 			phase += TAU * (260.0 + 520.0 * exp(-t * 9.0)) / rate
 			s = sin(phase) * exp(-t * 6.0) * 0.7
@@ -478,10 +563,11 @@ func _get_sound(kind: String) -> AudioStreamWAV:
 	return wav
 
 
-func _play_sound(stream: AudioStream, p: Vector3, db: float) -> void:
+func _play_sound(stream: AudioStream, p: Vector3, db: float, unit_size := 1.0) -> void:
 	var player := AudioStreamPlayer3D.new()
 	player.stream = stream
 	player.volume_db = db
+	player.unit_size = unit_size
 	player.pitch_scale = randf_range(0.92, 1.08)
 	add_child(player)
 	player.global_position = p
@@ -548,7 +634,8 @@ func _build_hud() -> void:
 		"Left click (hold): right hand grab    Right click (hold): left hand grab\n" + \
 		"Let go while flicking the mouse to throw    E / Q: throw right / left hand\n" + \
 		"Guns stay in your hand: click again to SHOOT, E / Q to drop-throw\n" + \
-		"Scroll: reach    F: spawn toy    B: spawn Ben    R: reset    Esc: free mouse"
+		"Grenades: grab, then let go or press E / Q to throw. BOOM after 2.5 s\n" + \
+		"Scroll: reach    F: spawn toy    G: spawn grenade    B: spawn Ben    R: reset    Esc: free mouse"
 	help.position = Vector2(14, 10)
 	help.add_theme_font_size_override("font_size", 15)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -652,6 +739,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				spawn_random(camera.global_position - camera.global_basis.z * 0.9)
 			KEY_R:
 				reset_scene()
+			KEY_G:
+				spawn_grenade(camera.global_position - camera.global_basis.z * 0.7)
 			KEY_B:
 				var p := camera.global_position - camera.global_basis.z * 1.5
 				p.y = 0.05
@@ -679,6 +768,33 @@ func _take_screenshot(path: String) -> void:
 			_look_at_point(ben.global_position + Vector3(0, 0.6, 0))
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(path)
+		get_tree().quit()
+		return
+	if OS.get_cmdline_user_args().has("--grenade-test"):
+		# Grab a grenade, throw it at the big Ben, screenshot the explosion.
+		var gr: Node3D = get_tree().get_nodes_in_group("grenade")[2]
+		var ben_start := ben.global_position
+		for i in 400:
+			if i < 30:
+				_look_at_point(gr.global_position)
+			elif i == 30:
+				hands[1].desktop_grip = 1.0
+			elif i == 45:
+				print("holding: ", hands[1].held, " is grenade: ", hands[1].held is Grenade)
+			elif i < 90:
+				_look_at_point(ben.global_position + Vector3(0, 1.6, 0))
+			elif i == 90:
+				hands[1].throw_forward(-camera.global_basis.z * 0.55)
+				hands[1].desktop_grip = 0.0
+			elif explosions > 0:
+				for k in 6:
+					await get_tree().process_frame
+				break
+			await get_tree().physics_frame
+		get_viewport().get_texture().get_image().save_png(path)
+		for k in 60:
+			await get_tree().physics_frame
+		print("explosions: ", explosions, "  ben hits: ", ben.hits, "  ben moved: ", ben_start.distance_to(ben.global_position))
 		get_tree().quit()
 		return
 	# Test sequence: pick up the right gun, aim at the big Ben, shoot 4 times.

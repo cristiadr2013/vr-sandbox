@@ -22,11 +22,13 @@ as a **PC VR simulator**, controlled with mouse and keyboard.
 | E / Q | throw what the right / left hand holds |
 | Holding a gun | it stays in your hand; each click shoots |
 | Scroll | hand reach |
-| F / B / R | spawn toy / spawn Ben / reset |
+| Grenade | grab it, then let go (or E / Q) to throw; it explodes 2.5 s later |
+| F / G / B / R | spawn toy / spawn grenade / spawn Ben / reset |
 | Esc | free the mouse |
 
 ### VR controls
 Grip or trigger grabs and throws. Guns: hold with grip, shoot with trigger.
+Grenades arm when you let go of them, then explode and set off any grenades near them.
 A/X spawns a toy, B/Y resets, the left stick moves and the right stick snap-turns.
 
 ## Building for Quest
@@ -42,4 +44,5 @@ A/X spawns a toy, B/Y resets, the left stick moves and the right stick snap-turn
 - `vr_sandbox/main.gd`: world, toys, guns, shooting, PC simulator
 - `vr_sandbox/hand.gd`: hand model, finger animation, grabbing/throwing, movement
 - `vr_sandbox/target.gd`: shootable model targets
+- `vr_sandbox/grenade.gd`: grenade fuse, blinking and beeping (the explosion is in main.gd)
 - `vr_sandbox/models/`: the Ben model (a third-party fan model downloaded separately)

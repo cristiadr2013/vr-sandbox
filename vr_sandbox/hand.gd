@@ -266,6 +266,8 @@ func throw_forward(dir: Vector3) -> void:
 		release(false)
 		b.linear_velocity = dir * 10.0 + Vector3.UP * 1.5
 		b.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))
+		if b is Grenade:
+			b.arm()
 		gripping = true  # require letting go of the button before grabbing again
 
 
@@ -275,6 +277,8 @@ func release(throw: bool) -> void:
 		b.gravity_scale = 1.0
 		if throw:
 			b.linear_velocity *= 2.2 if desktop_mode else 1.15
+			if b is Grenade:
+				b.arm()  # letting go of a grenade pulls the pin
 		# Let it clear the palm before the palm can collide with it again.
 		get_tree().create_timer(0.3).timeout.connect(func():
 			if is_instance_valid(b) and b != held and is_instance_valid(palm_body):
