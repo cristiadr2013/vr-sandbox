@@ -1,0 +1,15 @@
+# Godot cache / imports (regenerated when the project is opened)
+.godot/
+*.import.tmp
+
+# Android build template (~1 GB, reinstall with Project > Install Android Build Template)
+vr_sandbox/android/
+
+# Built games (too big for GitHub; rebuild from the project)
+build/
+*.apk
+*.exe
+
+# Signing keys
+*.keystore
+*.jks
