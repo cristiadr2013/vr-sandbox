@@ -604,10 +604,15 @@ var yaw := 0.0
 var pitch := deg_to_rad(-15.0)
 var reach := 0.45
 var crosshair: Label
+## Phone mode: on-screen touch controls instead of mouse and keyboard.
+var touch_mode := false
+var touch: TouchUI
 
 
 func _setup_desktop_preview() -> void:
 	desktop = true
+	var args := OS.get_cmdline_user_args()
+	touch_mode = OS.has_feature("mobile") or args.has("--touch")
 	camera.position = Vector3(0, 1.6, 0.35)
 	camera.fov = 75
 	for h in hands:
@@ -615,35 +620,68 @@ func _setup_desktop_preview() -> void:
 		h.show_when_tracked = false
 		h.visible = true
 	_build_hud()
+	if touch_mode:
+		touch = TouchUI.new()
+		touch.setup(self)
+		add_child(touch)
 
-	var args := OS.get_cmdline_user_args()
 	var idx := args.find("--shot")
 	if idx >= 0 and idx + 1 < args.size():
 		shot_mode = true
 		_take_screenshot(args[idx + 1])
-	else:
+	elif not touch_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func touch_throw() -> void:
+	var dir := -camera.global_basis.z
+	if hands[1].held:
+		hands[1].throw_forward(dir)
+	elif hands[0].held:
+		hands[0].throw_forward(dir)
+
+
+func touch_reach() -> void:
+	reach = 0.35 if reach > 0.7 else reach + 0.2
+
+
+func touch_spawn(kind: String) -> void:
+	var p := camera.global_position - camera.global_basis.z * 0.8
+	match kind:
+		"grenade":
+			spawn_grenade(p)
+		"ben":
+			p = camera.global_position - camera.global_basis.z * 1.5
+			p.y = 0.05
+			spawn_ben(p, 1.2)
+		_:
+			spawn_random(p)
 
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var help := Label.new()
-	help.text = "VR SIMULATOR (no headset)\n" + \
+	if touch_mode:
+		help.text = "Left side: walk   Drag: look   Aim the + at something and hold GRAB\n" + \
+			"Guns: tap GRAB again to shoot   Grenades: let go or THROW, boom in 2.5 s"
+	else:
+		help.text = "VR SIMULATOR (no headset)\n" + \
 		"Mouse: look    WASD: walk    Shift: run\n" + \
 		"Left click (hold): right hand grab    Right click (hold): left hand grab\n" + \
 		"Let go while flicking the mouse to throw    E / Q: throw right / left hand\n" + \
 		"Guns stay in your hand: click again to SHOOT, E / Q to drop-throw\n" + \
 		"Grenades: grab, then let go or press E / Q to throw. BOOM after 2.5 s\n" + \
 		"Scroll: reach    F: spawn toy    G: spawn grenade    B: spawn Ben    R: reset    Esc: free mouse"
+	var vh := get_viewport().get_visible_rect().size.y
 	help.position = Vector2(14, 10)
-	help.add_theme_font_size_override("font_size", 15)
+	help.add_theme_font_size_override("font_size", int(vh * 0.028) if touch_mode else 15)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
 	help.add_theme_constant_override("outline_size", 5)
 	layer.add_child(help)
 	crosshair = Label.new()
 	crosshair.text = "+"
-	crosshair.add_theme_font_size_override("font_size", 30)
+	crosshair.add_theme_font_size_override("font_size", int(vh * 0.05) if touch_mode else 30)
 	crosshair.add_theme_color_override("font_outline_color", Color.BLACK)
 	crosshair.add_theme_constant_override("outline_size", 6)
 	crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -702,6 +740,9 @@ func _process(delta: float) -> void:
 	if dir != Vector3.ZERO:
 		var speed := 5.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 2.5
 		camera.position += Basis(Vector3.UP, yaw) * dir.normalized() * speed * delta
+	if touch and touch.stick != Vector2.ZERO:
+		var st := Vector3(touch.stick.x, 0, touch.stick.y)
+		camera.position += Basis(Vector3.UP, yaw) * st * 3.0 * delta
 
 	# Hands float in front of the camera, pushed out by "reach".
 	for h in hands:
@@ -710,7 +751,10 @@ func _process(delta: float) -> void:
 				Vector3(0.17 * side, -0.2, -reach))
 		h.global_transform = camera.global_transform * local
 
-	if not shot_mode:
+	if touch_mode and not shot_mode:
+		hands[1].desktop_grip = 1.0 if touch.grip_r else 0.0
+		hands[0].desktop_grip = 1.0 if touch.grip_l else 0.0
+	elif not shot_mode:
 		var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 		hands[1].desktop_grip = 1.0 if captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) else 0.0
 		hands[0].desktop_grip = 1.0 if captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) else 0.0
@@ -751,6 +795,21 @@ func _unhandled_input(event: InputEvent) -> void:
 				hands[0].throw_forward(-camera.global_basis.z)
 
 
+func _fake_touch(index: int, pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = index
+	e.position = pos
+	e.pressed = pressed
+	Input.parse_input_event(e)
+
+
+func _fake_drag(index: int, pos: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = index
+	e.position = pos
+	Input.parse_input_event(e)
+
+
 func _look_at_point(p: Vector3) -> void:
 	var d := p - camera.global_position
 	yaw = atan2(-d.x, -d.z)
@@ -768,6 +827,39 @@ func _take_screenshot(path: String) -> void:
 			_look_at_point(ben.global_position + Vector3(0, 0.6, 0))
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(path)
+		get_tree().quit()
+		return
+	if touch_mode:
+		# Simulated fingers: tap GRAB RIGHT on a gun, walk with the stick, shoot a Ben.
+		shot_mode = false
+		var start := camera.global_position
+		var s := get_viewport().get_visible_rect().size
+		var u := s.y / 100.0
+		var grab_btn := Vector2(s.x - 17 * u, s.y - 18 * u)
+		var stick_at := Vector2(18 * u, s.y - 22 * u)
+		for i in 220:
+			if i < 30:
+				_look_at_point(gun.global_position)
+			elif i == 30:
+				_fake_touch(0, grab_btn, true)
+			elif i == 36:
+				_fake_touch(0, grab_btn, false)
+				print("touch grab holds: ", hands[1].held)
+			elif i == 40:
+				_fake_touch(1, stick_at, true)
+			elif i == 41:
+				_fake_drag(1, stick_at + Vector2(0, -12 * u))
+			elif i == 100:
+				print("walked: ", start.distance_to(camera.global_position))
+			elif i > 120:
+				_look_at_point(ben.global_position + Vector3(0, 0.8, 0))
+				if i == 150:
+					_fake_touch(0, grab_btn, true)
+				elif i == 156:
+					_fake_touch(0, grab_btn, false)
+			await get_tree().physics_frame
+		get_viewport().get_texture().get_image().save_png(path)
+		print("ben hits: ", ben.hits)
 		get_tree().quit()
 		return
 	if OS.get_cmdline_user_args().has("--grenade-test"):

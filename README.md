@@ -31,6 +31,13 @@ Grip or trigger grabs and throws. Guns: hold with grip, shoot with trigger.
 Grenades arm when you let go of them, then explode and set off any grenades near them.
 A/X spawns a toy, B/Y resets, the left stick moves and the right stick snap-turns.
 
+### Phone (Android) controls
+Drag on the left side to walk with the joystick, and drag anywhere else to look.
+Aim the **+** at something and hold **GRAB RIGHT** or **GRAB LEFT**. To use a gun,
+tap GRAB again to shoot. THROW throws what you're holding. TOY, GRENADE and BEN
+spawn things, and RESET puts everything back.
+Build it with the **Phone** export preset (no Gradle needed) and install it with `adb install -r`.
+
 ## Building for Quest
 1. In Godot open **Editor > Editor Settings > Export > Android** and set the Java SDK
    (OpenJDK 17) and Android SDK paths. The menu item **Project > Setup Android Build...**
@@ -44,5 +51,6 @@ A/X spawns a toy, B/Y resets, the left stick moves and the right stick snap-turn
 - `vr_sandbox/main.gd`: world, toys, guns, shooting, PC simulator
 - `vr_sandbox/hand.gd`: hand model, finger animation, grabbing/throwing, movement
 - `vr_sandbox/target.gd`: shootable model targets
+- `vr_sandbox/touch_ui.gd`: on-screen phone controls
 - `vr_sandbox/grenade.gd`: grenade fuse, blinking and beeping (the explosion is in main.gd)
 - `vr_sandbox/models/`: the Ben model (a third-party fan model downloaded separately)

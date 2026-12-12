@@ -11,6 +11,11 @@ config/features=PackedStringArray("4.8", "GL Compatibility")
 [display]
 
 window/vsync/vsync_mode=0
+window/handheld/orientation=4
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=false
 
 [physics]
 
@@ -28,6 +33,7 @@ anti_aliasing/quality/msaa_3d=2
 
 openxr/enabled=true
 openxr/startup_alert=false
+openxr/enabled.phone=false
 openxr/foveation_level=3
 openxr/foveation_dynamic=true
 shaders/enabled=true
